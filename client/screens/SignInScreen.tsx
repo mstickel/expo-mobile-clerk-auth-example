@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import {
   View,
   TextInput,
@@ -6,11 +6,15 @@ import {
   StyleSheet,
   ActivityIndicator,
   Alert,
+  Platform,
 } from "react-native";
-import { useSignIn } from "@clerk/clerk-expo";
+import { useSignIn, useSSO } from "@clerk/clerk-expo";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useNavigation } from "@react-navigation/native";
 import { NativeStackNavigationProp } from "@react-navigation/native-stack";
+import * as WebBrowser from "expo-web-browser";
+import * as Linking from "expo-linking";
+import { Feather } from "@expo/vector-icons";
 
 import { ThemedText } from "@/components/ThemedText";
 import { ThemedView } from "@/components/ThemedView";
@@ -19,10 +23,13 @@ import { useTheme } from "@/hooks/useTheme";
 import { Spacing, BorderRadius, Typography } from "@/constants/theme";
 import { RootStackParamList } from "@/navigation/RootStackNavigator";
 
+WebBrowser.maybeCompleteAuthSession();
+
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
 
 export default function SignInScreen() {
   const { signIn, setActive, isLoaded } = useSignIn();
+  const { startSSOFlow } = useSSO();
   const navigation = useNavigation<NavigationProp>();
   const insets = useSafeAreaInsets();
   const { theme } = useTheme();
@@ -30,6 +37,16 @@ export default function SignInScreen() {
   const [emailAddress, setEmailAddress] = useState("");
   const [password, setPassword] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  const [isGoogleLoading, setIsGoogleLoading] = useState(false);
+
+  useEffect(() => {
+    if (Platform.OS !== "web") {
+      void WebBrowser.warmUpAsync();
+      return () => {
+        void WebBrowser.coolDownAsync();
+      };
+    }
+  }, []);
 
   const onSignInPress = async () => {
     if (!isLoaded) return;
@@ -55,6 +72,26 @@ export default function SignInScreen() {
     }
   };
 
+  const onGoogleSignInPress = useCallback(async () => {
+    setIsGoogleLoading(true);
+    try {
+      const { createdSessionId, setActive: setActiveSession } = await startSSOFlow({
+        strategy: "oauth_google",
+        redirectUrl: Linking.createURL("/"),
+      });
+
+      if (createdSessionId && setActiveSession) {
+        await setActiveSession({ session: createdSessionId });
+      }
+    } catch (err: any) {
+      console.error("Google OAuth error:", err);
+      const errorMessage = err?.errors?.[0]?.message || "Google sign in failed. Please try again.";
+      Alert.alert("Sign In Error", errorMessage);
+    } finally {
+      setIsGoogleLoading(false);
+    }
+  }, [startSSOFlow]);
+
   return (
     <ThemedView style={styles.container}>
       <KeyboardAwareScrollViewCompat
@@ -71,6 +108,36 @@ export default function SignInScreen() {
           <ThemedText style={styles.subtitle}>
             Sign in to continue
           </ThemedText>
+        </View>
+
+        <Pressable
+          style={({ pressed }) => [
+            styles.googleButton,
+            { backgroundColor: theme.backgroundSecondary },
+            pressed && { opacity: 0.8 },
+            isGoogleLoading && { opacity: 0.6 },
+          ]}
+          onPress={onGoogleSignInPress}
+          disabled={isGoogleLoading}
+        >
+          {isGoogleLoading ? (
+            <ActivityIndicator color={theme.text} />
+          ) : (
+            <>
+              <View style={styles.googleIconContainer}>
+                <Feather name="mail" size={20} color={theme.text} />
+              </View>
+              <ThemedText style={styles.googleButtonText}>
+                Continue with Google
+              </ThemedText>
+            </>
+          )}
+        </Pressable>
+
+        <View style={styles.divider}>
+          <View style={[styles.dividerLine, { backgroundColor: theme.border }]} />
+          <ThemedText style={styles.dividerText}>or</ThemedText>
+          <View style={[styles.dividerLine, { backgroundColor: theme.border }]} />
         </View>
 
         <View style={styles.form}>
@@ -159,7 +226,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.xl,
   },
   header: {
-    marginBottom: Spacing["4xl"],
+    marginBottom: Spacing["3xl"],
   },
   title: {
     ...Typography.h1,
@@ -168,6 +235,38 @@ const styles = StyleSheet.create({
   subtitle: {
     ...Typography.body,
     opacity: 0.7,
+  },
+  googleButton: {
+    height: Spacing.buttonHeight,
+    borderRadius: BorderRadius.xs,
+    flexDirection: "row",
+    justifyContent: "center",
+    alignItems: "center",
+    gap: Spacing.md,
+  },
+  googleIconContainer: {
+    width: 24,
+    height: 24,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  googleButtonText: {
+    ...Typography.body,
+    fontWeight: "600",
+  },
+  divider: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginVertical: Spacing.xl,
+    gap: Spacing.lg,
+  },
+  dividerLine: {
+    flex: 1,
+    height: 1,
+  },
+  dividerText: {
+    ...Typography.small,
+    opacity: 0.5,
   },
   form: {
     gap: Spacing.lg,
